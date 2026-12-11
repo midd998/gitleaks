@@ -86,16 +86,53 @@ stages:
         SecretsFilter: '*'
 
     - script: |
+        set -e
+
         cd $(Pipeline.Workspace)/app
-        pip install -r requirements.txt
-        python app.py &
-        sleep 5
-        curl -sf http://127.0.0.1:5000/health
+
+        echo "Installing Python dependencies..."
+
+        python -m pip install \
+          --retries 10 \
+          --timeout 120 \
+          --no-cache-dir \
+          -r requirements.txt
+
+        echo "Starting Flask application..."
+
+        python app.py > app.log 2>&1 &
+        APP_PID=$!
+
+        trap 'kill $APP_PID 2>/dev/null || true' EXIT
+
+        echo "Checking application health..."
+
+        for i in {1..30}; do
+
+          if ! kill -0 $APP_PID 2>/dev/null; then
+            echo "Application stopped"
+            cat app.log
+            exit 1
+          fi
+
+          if curl -fsS http://127.0.0.1:5000/health; then
+            echo "Application health check SUCCESS"
+            exit 0
+          fi
+
+          sleep 2
+        done
+
+        echo "Health check failed"
+        cat app.log
+        exit 1
+
       displayName: 'Start app and check health'
+
       env:
         DB_PASSWORD: $(db-password)
         STRIPE_API_KEY: $(stripe-api-key)
         GITHUB_TOKEN: $(github-token)
         SLACK_WEBHOOK_URL: $(slack-webhook-url)
-        JWT_SIGNING_KEY: $(jwt-signing-key)        
+        JWT_SIGNING_KEY: $(jwt-signing-key)     
 
